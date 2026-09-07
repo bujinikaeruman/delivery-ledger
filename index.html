@@ -4305,7 +4305,7 @@ ${multi ? `画像が${imgs.length}枚あります。アプリの画面なら、�
 "tip":チップの合計,
 "promo":クエスト・インセンティブの合計,
 "onlineMinutes":オンライン時間・稼働時間を分の数値に直したもの,
-"jobs":[{"store":"店舗名","at":"完了時刻 HH:MM","km":距離の数値,"fee":その1件の報酬。合計しか無ければ0}],
+"jobs":[{"store":"店舗名","at":"完了時刻 HH:MM","km":距離の数値,"fee":その1件の報酬額の数値。画面に金額が出ていれば必ず入れる}],
 "offers":[{"store":"店舗名","dropArea":"配達先エリア","dropBuilding":"建物名","fee":報酬,"km":距離,"minutes":所要分,"dropCount":配達件数,"service":"サービス"}],
 "quests":[{"title":"クエスト名","target":目標件数,"done":達成済み件数,"reward":報酬額,"deadline":"期限 YYYY-MM-DD HH:MM 形式。年が無ければ今年","service":"対象サービスがあれば"}],
 "receipts":[{"store":"店名","total":合計金額,"datetime":"YYYY-MM-DD HH:MM","category":"food"|"convenience"|"fuel"|"vehicle"|"comm"|"other"}],
@@ -4315,7 +4315,7 @@ ${multi ? `画像が${imgs.length}枚あります。アプリの画面なら、�
 ・金額は「¥」やカンマを外した数値だけ。基本料とインセンティブが分かれている場合は合計。
 ・距離が「店まで」と「店から先」に分かれている場合は合計。
 ・earnings では、オンライン時間・稼働時間が「4時間20分」なら onlineMinutes は 260 のように分へ直してください。合計報酬にチップやインセンティブが含まれているかは問いません。読めた値だけ入れます。
-・earnings の画面に、店名・時刻・距離が並ぶ配達明細の一覧が写っていれば、その1件ずつを jobs 配列に入れてください。合計サマリーだけで明細が無ければ jobs は空配列にします。
+・earnings の画面に、店名・時刻・距離が並ぶ配達明細の一覧が写っていれば、その1件ずつを jobs 配列に入れてください。各明細の右側や近くに金額（例：¥648）が見えていれば、それを必ず fee に入れてください。金額が見当たらない明細だけ fee を 0 にします。合計サマリーだけで明細が無ければ jobs は空配列にします。
 ・offer の画面が複数枚ある場合は、統合せず offers 配列に1件ずつ入れてください。1枚だけのときも offers に1件入れます。
 ・quests は1画面に複数のクエストが並んでいれば全部入れてください。期限や報酬が別の画像に写っている場合は突き合わせて埋めます。
 ・receipts は、1枚の写真に複数のレシートが写っている場合や、画像が複数ある場合、レシート1枚につき1要素として全部入れてください。合計を1つにまとめないこと。
@@ -4572,22 +4572,54 @@ function renderShot(r){
     <div id="shCmp"></div>
     ${(r.jobs&&r.jobs.length) ? `<div class="card">
       <h2>明細（${r.jobs.length}件）</h2>
-      <div class="label" style="margin-bottom:8px">サービス・件数・合計と一緒に、1件ずつも記録できます。距離しか読めていないので、報酬は等分か手入力で埋めてください。</div>
+      <div class="label" style="margin-bottom:8px">読み取れた金額をそのまま入れています。数字が違えば直してください。</div>
       ${r.jobs.map((j,i)=>`<div class="row" style="margin-bottom:6px">
         <label class="f" style="margin:0;flex:2"><span>${esc(j.store||"店舗名")}${j.at?` ・${esc(j.at)}`:""}</span>
           <input class="shJobStore" data-i="${i}" value="${esc(j.store||"")}" placeholder="店舗名"></label>
         <label class="f" style="margin:0"><span>km</span><input class="shJobKm" data-i="${i}" type="number" inputmode="decimal" step="0.1" value="${n(j.km)||""}"></label>
         <label class="f" style="margin:0"><span>円</span><input class="shJobFee" data-i="${i}" type="number" inputmode="numeric" value="${n(j.fee)||""}"></label>
       </div>`).join("")}
-      <button class="btn ghost sm" id="shJobsEq">合計を件数で等分する</button>
+      <div id="shJobsDiff" class="label" style="margin-top:4px"></div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn ghost sm" id="shJobsFix">差額を最後の1件に合わせる</button>
+        <button class="btn ghost sm" id="shJobsEq">合計を件数で等分する</button>
+      </div>
     </div>` : ""}
     <button class="btn primary" id="shSsave">この日のサマリーとして記録</button>`;
     if(r.service && SVC_NAME[r.service]) $("shSsv").value = r.service;
+
+    const jobsDiff = ()=>{
+      if(!$("shJobsDiff")) return;
+      const t = n($("shSt").value);
+      const sum = [...document.querySelectorAll(".shJobFee")].reduce((a,el)=>a+n(el.value),0);
+      const diff = t - sum;
+      $("shJobsDiff").innerHTML = Math.abs(diff)<1
+        ? `<span class="green">明細の合計と一致しています</span>`
+        : `明細の合計 ${yen(sum)} ・ サマリーの合計 ${yen(t)} ・ 差 <b class="${diff>0?"red":"amber"}">${diff>0?"+":""}${yen(diff)}</b>`;
+    };
+    if($("shJobsDiff")){
+      jobsDiff();
+      document.querySelectorAll(".shJobFee").forEach(el=> el.addEventListener("input", jobsDiff));
+      $("shSt").addEventListener("input", jobsDiff);
+    }
+    if($("shJobsFix")) $("shJobsFix").onclick = ()=>{
+      // 一番自信の低い（＝金額が0のまま残っている）明細に差額を寄せる。無ければ最後の1件に寄せる
+      const t = n($("shSt").value);
+      const fees = document.querySelectorAll(".shJobFee");
+      if(!fees.length) return;
+      let target = [...fees].findIndex(el=> n(el.value)===0);
+      if(target < 0) target = fees.length-1;
+      const others = [...fees].reduce((a,el,i)=> i===target ? a : a+n(el.value), 0);
+      fees[target].value = t - others;
+      jobsDiff();
+      toast(`「${fees[target].closest(".row").querySelector(".shJobStore").value||"最後の1件"}」に差額を合わせました`);
+    };
     if($("shJobsEq")) $("shJobsEq").onclick = ()=>{
       const t = n($("shSt").value), c = (r.jobs||[]).length;
       if(!t || !c) return;
       const each = Math.round(t/c);
       document.querySelectorAll(".shJobFee").forEach((el,i)=> el.value = (i===c-1) ? (t-each*(c-1)) : each);
+      jobsDiff();
     };
 
     const cmp = ()=>{
@@ -4614,6 +4646,11 @@ function renderShot(r){
     $("shSsave").onclick = ()=>{
       const d = $("shSd").value, svc = $("shSsv").value;
       if(!d){ toast("対象日が要ります"); return; }
+      if(r.jobs && r.jobs.length){
+        const t = n($("shSt").value);
+        const sum = [...document.querySelectorAll(".shJobFee")].reduce((a,el)=>a+n(el.value),0);
+        if(Math.abs(t-sum) >= 1 && !confirm(`明細の合計が ${yen(t-sum)} 合っていません。このまま保存しますか？`)) return;
+      }
       const rec = {
         id:"s"+Date.now()+Math.random().toString(36).slice(2,5),
         date:d, service:svc,
