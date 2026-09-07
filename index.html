@@ -2875,7 +2875,7 @@ $("saveDlv").onclick = ()=>{
   // 未入力がまだ残っていれば続けて次を出す
   const rest = entries.filter(x=>x.draft).sort((a,b)=> new Date(a.completedAt)-new Date(b.completedAt));
   if(wasEditing && rest.length){ loadEntryToForm(rest[0]); toast(`残り${rest.length}件を入力してください`); return; }
-  resetAddForm(); saveState(); show("today");
+  resetAddForm(); saveState(); show("rec");
 };
 
 /* =========================================================
@@ -4291,6 +4291,7 @@ ${multi ? `画像が${imgs.length}枚あります。アプリの画面なら、�
 "tip":チップの合計,
 "promo":クエスト・インセンティブの合計,
 "onlineMinutes":オンライン時間・稼働時間を分の数値に直したもの,
+"jobs":[{"store":"店舗名","at":"完了時刻 HH:MM","km":距離の数値,"fee":その1件の報酬。合計しか無ければ0}],
 "offers":[{"store":"店舗名","dropArea":"配達先エリア","dropBuilding":"建物名","fee":報酬,"km":距離,"minutes":所要分,"dropCount":配達件数,"service":"サービス"}],
 "quests":[{"title":"クエスト名","target":目標件数,"done":達成済み件数,"reward":報酬額,"deadline":"期限 YYYY-MM-DD HH:MM 形式。年が無ければ今年","service":"対象サービスがあれば"}],
 "receipts":[{"store":"店名","total":合計金額,"datetime":"YYYY-MM-DD HH:MM","category":"food"|"convenience"|"fuel"|"vehicle"|"comm"|"other"}],
@@ -4300,6 +4301,7 @@ ${multi ? `画像が${imgs.length}枚あります。アプリの画面なら、�
 ・金額は「¥」やカンマを外した数値だけ。基本料とインセンティブが分かれている場合は合計。
 ・距離が「店まで」と「店から先」に分かれている場合は合計。
 ・earnings では、オンライン時間・稼働時間が「4時間20分」なら onlineMinutes は 260 のように分へ直してください。合計報酬にチップやインセンティブが含まれているかは問いません。読めた値だけ入れます。
+・earnings の画面に、店名・時刻・距離が並ぶ配達明細の一覧が写っていれば、その1件ずつを jobs 配列に入れてください。合計サマリーだけで明細が無ければ jobs は空配列にします。
 ・offer の画面が複数枚ある場合は、統合せず offers 配列に1件ずつ入れてください。1枚だけのときも offers に1件入れます。
 ・quests は1画面に複数のクエストが並んでいれば全部入れてください。期限や報酬が別の画像に写っている場合は突き合わせて埋めます。
 ・receipts は、1枚の写真に複数のレシートが写っている場合や、画像が複数ある場合、レシート1枚につき1要素として全部入れてください。合計を1つにまとめないこと。
@@ -4519,7 +4521,7 @@ function renderShot(r){
       saveEntries(); sndSave(); vibe(50);
       const sc = score(entries[entries.length-1]).value;
       toast("記録しました（"+sc+"点）");
-      shotDone(`配達を記録しました（${sc}点）`, "今日の画面を開く", ()=>{ renderToday(); show("today"); });
+      shotDone(`配達を記録しました（${sc}点）`, "記録の画面を開く", ()=>{ show("rec"); });
     };
     return;
   }
@@ -4554,8 +4556,25 @@ function renderShot(r){
       <div class="label">${online?`${Math.floor(online/60)}時間${online%60}分として読み取り`:"オンライン時間が入ると、待機込みの本当の稼働時給が出せます"}</div>
     </div>
     <div id="shCmp"></div>
+    ${(r.jobs&&r.jobs.length) ? `<div class="card">
+      <h2>明細（${r.jobs.length}件）</h2>
+      <div class="label" style="margin-bottom:8px">サービス・件数・合計と一緒に、1件ずつも記録できます。距離しか読めていないので、報酬は等分か手入力で埋めてください。</div>
+      ${r.jobs.map((j,i)=>`<div class="row" style="margin-bottom:6px">
+        <label class="f" style="margin:0;flex:2"><span>${esc(j.store||"店舗名")}${j.at?` ・${esc(j.at)}`:""}</span>
+          <input class="shJobStore" data-i="${i}" value="${esc(j.store||"")}" placeholder="店舗名"></label>
+        <label class="f" style="margin:0"><span>km</span><input class="shJobKm" data-i="${i}" type="number" inputmode="decimal" step="0.1" value="${n(j.km)||""}"></label>
+        <label class="f" style="margin:0"><span>円</span><input class="shJobFee" data-i="${i}" type="number" inputmode="numeric" value="${n(j.fee)||""}"></label>
+      </div>`).join("")}
+      <button class="btn ghost sm" id="shJobsEq">合計を件数で等分する</button>
+    </div>` : ""}
     <button class="btn primary" id="shSsave">この日のサマリーとして記録</button>`;
     if(r.service && SVC_NAME[r.service]) $("shSsv").value = r.service;
+    if($("shJobsEq")) $("shJobsEq").onclick = ()=>{
+      const t = n($("shSt").value), c = (r.jobs||[]).length;
+      if(!t || !c) return;
+      const each = Math.round(t/c);
+      document.querySelectorAll(".shJobFee").forEach((el,i)=> el.value = (i===c-1) ? (t-each*(c-1)) : each);
+    };
 
     const cmp = ()=>{
       const d = $("shSd").value, t = n($("shSt").value), c = n($("shSc").value), o = n($("shSo").value);
@@ -4592,10 +4611,41 @@ function renderShot(r){
       const i = summaries.findIndex(x=> x.date===d && x.service===svc);
       if(i>=0){ rec.id = summaries[i].id; summaries[i] = rec; }   // 同じ日・同じサービスは上書き
       else summaries.push(rec);
-      saveSum(); sndSave(); vibe(50);
+      saveSum();
+
+      // 明細が読めていれば、配達記録としても1件ずつ残す
+      let added = 0;
+      if(r.jobs && r.jobs.length){
+        const stores = document.querySelectorAll(".shJobStore");
+        const kms    = document.querySelectorAll(".shJobKm");
+        const fees   = document.querySelectorAll(".shJobFee");
+        r.jobs.forEach((j,idx)=>{
+          const storeName = (stores[idx]&&stores[idx].value.trim()) || j.store || "";
+          const km = n(kms[idx] && kms[idx].value);
+          const fee = n(fees[idx] && fees[idx].value);
+          if(!storeName && !fee) return;
+          let completedAt = new Date(d+"T12:00:00").toISOString();
+          if(j.at && /^\d{1,2}:\d{2}$/.test(j.at)){
+            const dt = new Date(`${d}T${j.at.padStart(5,"0")}:00`);
+            if(!isNaN(dt)) completedAt = dt.toISOString();
+          }
+          entries.push({
+            id:"e"+Date.now()+Math.random().toString(36).slice(2,6)+idx,
+            service:svc, storeName, dropArea:"", dropBuilding:"",
+            feeYen:fee, distanceKm:km, returnDistanceKm:0,
+            durationMinutes:0, returnMinutes:0,
+            pickupWaitSeconds:null, handoffSeconds:null,
+            completedAt, fromSummary:true
+          });
+          added++;
+        });
+        if(added) saveEntries();
+      }
+
+      sndSave(); vibe(50);
       const msg = i>=0 ? "サマリーを更新しました" : "サマリーを記録しました";
-      toast(msg);
-      shotDone(`${d} の${msg}`, "今日の画面を開く", ()=>{ renderToday(); show("today"); });
+      toast(added ? `${msg}／配達${added}件も記録しました` : msg);
+      shotDone(`${d} の${msg}${added?`（配達${added}件）`:""}`, "記録の画面を開く", ()=>{ show("rec"); });
     };
     return;
   }
@@ -4834,17 +4884,17 @@ function renderClose(){
        ${ng?`<div class="label" style="text-align:center">未処理が${ng}件ありますが、締めることはできます</div>`:""}`}
   `;
 
-  if($("clFix")) $("clFix").onclick = ()=>{ $("close").classList.remove("on"); renderToday(); show("today"); };
+  if($("clFix")) $("clFix").onclick = ()=>{ $("close").classList.remove("on"); show("rec"); };
   if($("clDone")) $("clDone").onclick = ()=>{
     cfg.closedOn = dk; saveCfg(); sndSave(); vibe(60);
     toast("今日を締めました。おつかれさまでした");
-    renderClose(); renderToday();
+    renderClose(); paintWorkToday();
   };
   if($("clReopen")) $("clReopen").onclick = ()=>{
     cfg.closedOn = ""; saveCfg(); sndStart(); vibe(30);
     toast("稼働を再開しました");
     $("close").classList.remove("on");
-    renderToday(); show("today");
+    show("work");
   };
 }
 $("goClose").onclick = ()=>{ $("close").classList.add("on"); renderClose(); };
@@ -6029,7 +6079,7 @@ $("kgSave").onclick = async ()=>{
     sndSave(); vibe(50);
     msg.innerHTML = `<div class="note good"><b>使えるようになりました。</b>
       <br><span class="label">「📸 スクショを読ませる」のボタンが出ています。</span></div>`;
-    setTimeout(()=>{ $("keyGuide").classList.remove("on"); show("today"); }, 1600);
+    setTimeout(()=>{ $("keyGuide").classList.remove("on"); show("work"); }, 1600);
   }catch(e){
     if(e.perDay || e.rate){
       // 制限に当たっただけならキーは有効なので、そのまま保存する
