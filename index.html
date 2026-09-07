@@ -4413,9 +4413,10 @@ ${multi ? `画像が${imgs.length}枚あります。アプリの画面なら、�
 "period":"earningsの対象期間の文字列",
 "date":"earningsの対象日 YYYY-MM-DD。今日なら今日の日付",
 "count":件数の数値,
-"total":合計金額の数値,
+"total":配達そのものの報酬（Uberなら「正味の料金」、出前館なら配達報酬の小計。プロモーション等は含めない）,
 "tip":チップの合計,
-"promo":クエスト・インセンティブの合計,
+"promo":プロモーション・インセンティブ・クエスト報酬など、配達報酬以外で上乗せされた金額の合計,
+"grandTotal":画面に「売り上げ総額」のような合計欄があれば、その数値。無ければ total と promo の合計と同じでよい,
 "onlineMinutes":オンライン時間・稼働時間を分の数値に直したもの,
 "jobs":[{"store":"店舗名","at":"完了時刻 HH:MM","km":距離の数値,"fee":その1件の報酬額の数値。画面に金額が出ていれば必ず入れる}],
 "offers":[{"store":"店舗名","dropArea":"配達先エリア","dropBuilding":"建物名","fee":報酬,"km":距離,"minutes":所要分,"dropCount":配達件数,"service":"サービス"}],
@@ -4426,7 +4427,9 @@ ${multi ? `画像が${imgs.length}枚あります。アプリの画面なら、�
 
 ・金額は「¥」やカンマを外した数値だけ。基本料とインセンティブが分かれている場合は合計。
 ・距離が「店まで」と「店から先」に分かれている場合は合計。
-・earnings では、オンライン時間・稼働時間が「4時間20分」なら onlineMinutes は 260 のように分へ直してください。合計報酬にチップやインセンティブが含まれているかは問いません。読めた値だけ入れます。
+・earnings では、オンライン時間・稼働時間が「4時間20分」なら onlineMinutes は 260 のように分へ直してください。
+・Uberのような画面では「正味の料金」「プロモーション」「売り上げ総額」が別々に出ます。total には正味の料金（プロモーション抜き）だけを入れ、プロモーションは promo に、売り上げ総額があれば grandTotal に入れてください。
+・出前館のように配達報酬の合計しか出ない画面では、その金額を total に入れ、promo は 0 にしてください。
 ・earnings の画面に、店名・時刻・距離が並ぶ配達明細の一覧が写っていれば、その1件ずつを jobs 配列に入れてください。各明細の右側や近くに金額（例：¥648）が見えていれば、それを必ず fee に入れてください。金額が見当たらない明細だけ fee を 0 にします。合計サマリーだけで明細が無ければ jobs は空配列にします。
 ・offer の画面が複数枚ある場合は、統合せず offers 配列に1件ずつ入れてください。1枚だけのときも offers に1件入れます。
 ・quests は1画面に複数のクエストが並んでいれば全部入れてください。期限や報酬が別の画像に写っている場合は突き合わせて埋めます。
@@ -4654,6 +4657,9 @@ function renderShot(r){
 
   if(r.kind==="earnings"){
     const cnt = n(r.count), tot = n(r.total);
+    // grandTotal（売上総額）だけ読めていて、promoが空なら差分をプロモーションとして補う
+    let promoInit = n(r.promo);
+    if(!promoInit && n(r.grandTotal) > tot) promoInit = n(r.grandTotal) - tot;
     let dt = r.date ? new Date(String(r.date).replace(/\//g,"-")+"T00:00:00") : null;
     const dk = (dt && !isNaN(dt)) ? dayKey(dt) : dayKey(new Date());
     const online = n(r.onlineMinutes);
@@ -4672,12 +4678,13 @@ function renderShot(r){
       </div>
       <div class="row">
         <label class="f"><span>件数</span><input id="shSc" type="number" inputmode="numeric" value="${cnt||""}"></label>
-        <label class="f"><span>合計報酬（円）</span><input id="shSt" type="number" inputmode="numeric" value="${tot||""}"></label>
+        <label class="f"><span>正味の料金（円）</span><input id="shSt" type="number" inputmode="numeric" value="${tot||""}"></label>
       </div>
       <div class="row">
         <label class="f"><span>チップ（円）</span><input id="shSp" type="number" inputmode="numeric" value="${n(r.tip)||""}"></label>
-        <label class="f"><span>インセンティブ（円）</span><input id="shSi" type="number" inputmode="numeric" value="${n(r.promo)||""}"></label>
+        <label class="f"><span>プロモーション（円）</span><input id="shSi" type="number" inputmode="numeric" value="${promoInit||""}"></label>
       </div>
+      <div id="shGrand" class="label" style="margin-top:2px"></div>
       <label class="f"><span>オンライン時間（分）</span><input id="shSo" type="number" inputmode="numeric" value="${online||""}"></label>
       <div class="label">${online?`${Math.floor(online/60)}時間${online%60}分として読み取り`:"オンライン時間が入ると、待機込みの本当の稼働時給が出せます"}</div>
     </div>
@@ -4736,24 +4743,30 @@ function renderShot(r){
 
     const cmp = ()=>{
       const d = $("shSd").value, t = n($("shSt").value), c = n($("shSc").value), o = n($("shSo").value);
+      const promo = n($("shSi").value), tip = n($("shSp").value);
+      const grand = t + promo;    // 正味の料金＋プロモーション＝売上総額
+      $("shGrand").innerHTML = (t||promo)
+        ? `売り上げ総額 <b>${yen(grand)}</b>${promo?`（正味 ${yen(t)} ＋ プロモ ${yen(promo)}）`:""}`
+        : "";
       const mine = live().filter(e=> dayKey(e.completedAt)===d);
       const myFee = mine.reduce((a,e)=>a+n(e.feeYen),0);
       const diff = t - myFee;
       const myMin = mine.reduce((a,e)=>a+totalMinutes(e),0);
       $("shCmp").innerHTML = `<div class="card">
         <h2>アプリの記録と比べる</h2>
+        <div class="label" style="margin-bottom:8px">配達の記録は「正味の料金」と比べます。プロモーションは配達1件ごとの採算には含めません。</div>
         <table>
           <tr><td>アプリの記録</td><td class="num">${yen(myFee)}（${mine.length}件）</td></tr>
-          <tr><td>公式サマリー</td><td class="num">${t?yen(t):"—"}（${c||"—"}件）</td></tr>
+          <tr><td>公式サマリー（正味）</td><td class="num">${t?yen(t):"—"}（${c||"—"}件）</td></tr>
           <tr><td><b>差</b></td><td class="num ${Math.abs(diff)<1?"":(diff>0?"red":"green")}"><b>${t?(diff>0?"+":"")+yen(diff):"—"}</b></td></tr>
         </table>
         ${t&&Math.abs(diff)>=1?`<div class="note warn">差があります。入れ忘れか入力ミスの可能性があります。</div>`:(t?`<div class="note good">一致しています。</div>`:"")}
-        ${(t&&o)?`<div class="note info"><b>稼働時給 ${Math.round(t/o*60).toLocaleString()}円/時</b>（待機込み・オンライン${Math.floor(o/60)}時間${o%60}分）<br>
-          配達中だけで見ると${myMin>0?Math.round(myFee/myMin*60).toLocaleString():"—"}円/時。差が待機に食われている分です。</div>`:""}
+        ${(grand&&o)?`<div class="note info"><b>稼働時給 ${Math.round(grand/o*60).toLocaleString()}円/時</b>（プロモ込み・待機込み・オンライン${Math.floor(o/60)}時間${o%60}分）<br>
+          配達中だけで見ると${myMin>0?Math.round(myFee/myMin*60).toLocaleString():"—"}円/時。差が待機とプロモに食われている（生んでいる）分です。</div>`:""}
       </div>`;
     };
     cmp();
-    ["shSd","shSt","shSc","shSo"].forEach(id=> $(id).addEventListener("input", cmp));
+    ["shSd","shSt","shSc","shSo","shSi","shSp"].forEach(id=> $(id).addEventListener("input", cmp));
 
     $("shSsave").onclick = ()=>{
       const d = $("shSd").value, svc = $("shSsv").value;
