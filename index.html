@@ -506,6 +506,7 @@ body.day .chk{border-bottom-color:rgba(0,0,0,.1)}
 .dayRow .ds{font-size:13px;color:var(--muted);margin-top:4px;line-height:1.7}
 .dayRow .ds b{color:var(--ink);font-weight:800}
 .dayRow .dx{font-size:13px;margin-top:3px}
+.dGap{margin-top:8px;padding-top:8px;border-top:1px dashed rgba(240,180,41,.35);font-size:12.5px}
 .monthRow{padding:12px 0;border-bottom:1px solid rgba(255,255,255,.08)}
 .monthRow:last-child{border-bottom:none}
 .monthRow .mm{font-size:15px;font-weight:800}
@@ -1806,6 +1807,14 @@ function openList(title, list){
           <div class="sm" style="margin-top:3px"><span class="badge b-ref">タップで入力</span></div></div>
           <button class="del" data-del="${e.id}" aria-label="削除">✕</button></div>`;
       }
+      if(e.unclassified){
+        return `<div class="item">
+          <div class="m tap" data-open="${e.id}"><div class="nm mut">未分類（${e.unclassifiedCount||1}件ぶん）</div>
+          <div class="sm">${SVC_NAME[e.service]||""} ・ サマリーとの差額</div>
+          <div class="sm" style="margin-top:3px"><span class="badge b-ref">タップで店名を分ける</span></div></div>
+          <div class="fee num">${yen(e.feeYen)}</div>
+          <button class="del" data-del="${e.id}" aria-label="削除">✕</button></div>`;
+      }
       return `<div class="item">
         <div class="m tap" data-open="${e.id}"><div class="nm">${esc(e.storeName)||"（店舗名なし）"}</div>
         <div class="sm">${hhmm(t)} ・ ${r1(totalKm(e))}km ・ ${Math.round(totalMinutes(e))}分${wait}</div>
@@ -1818,6 +1827,7 @@ function openList(title, list){
     const e = entries.find(x=>x.id===row.dataset.open);
     if(!e) return;
     if(e.draft){ $("detail").classList.remove("on"); loadEntryToForm(e); show("add"); }
+    else if(e.unclassified){ $("detail").classList.remove("on"); openUnclassified(e.id); }
     else openDetail(e.id);
   });
   // 分からなければ消せるようにしておく
@@ -3476,15 +3486,15 @@ function renderMonth(){
 /* 日別の収支。サービスごとの件数と金額だけを並べる */
 function renderDaily(){
   const el = $("dayBox");
-  // 売上の画面なので、配達がある日だけを並べる（支出だけの日は支出帳で見る）
+  // 売上の画面なので、配達がある日か、サマリーが入っている日を並べる
   const byDay = {};
   live().forEach(e=>{ (byDay[dayKey(e.completedAt)] ||= []).push(e); });
-
-  const keys = Object.keys(byDay).sort().reverse().slice(0, 14);
+  const sumDays = new Set(summaries.map(s=> s.date));
+  const keys = [...new Set([...Object.keys(byDay), ...sumDays])].sort().reverse().slice(0, 14);
   if(!keys.length){ el.innerHTML = `<div class="empty">記録が入るとここに日別で並びます</div>`; return; }
 
   el.innerHTML = keys.map(k=>{
-    const list = byDay[k];
+    const list = byDay[k] || [];
     const fee = list.reduce((a,e)=>a+n(e.feeYen),0);
     const ex  = expenses.filter(x=> dayKey(x.purchasedAt)===k).reduce((a,x)=>a+n(x.amountYen),0);
     const qs  = questShareOnDay(k);
@@ -3493,6 +3503,15 @@ function renderDaily(){
     list.forEach(e=>{ (bySvc[e.service] ||= {n:0, fee:0}); bySvc[e.service].n++; bySvc[e.service].fee += n(e.feeYen); });
     const svc = Object.keys(bySvc).sort((a,b)=> bySvc[b].fee-bySvc[a].fee)
       .map(x=>`<span class="svcTap" data-day="${k}" data-svc="${x}">${SVC_NAME[x]||x} <b>${bySvc[x].n}件 ${yen(bySvc[x].fee)}</b> ›</span>`).join("　");
+
+    // その日・サービスごとに、サマリーの合計と自分の記録の差を出す
+    const daySums = summaries.filter(s=> s.date===k);
+    const gaps = daySums.map(s=>{
+      const mine = bySvc[s.service] || {n:0, fee:0};
+      const diffN = n(s.count) - mine.n, diffFee = n(s.totalYen) - mine.fee;
+      return {svc:s.service, diffN, diffFee};
+    }).filter(g=> g.diffN > 0 || Math.abs(g.diffFee) >= 1);
+
     return `<div class="dayRow">
       <div class="dh">
         <span class="dd">${k.slice(5).replace("-","/")}</span>
@@ -3502,6 +3521,10 @@ function renderDaily(){
       ${svc ? `<div class="ds">${svc}</div>` : `<div class="ds">配達なし</div>`}
       ${qs>0 ? `<div class="dx"><span class="amber">うちクエスト ${yen(qs)}</span></div>` : ""}
       ${ex>0 ? `<div class="dx"><span class="label">支出 ${yen(ex)}</span></div>` : ""}
+      ${gaps.map(g=>`<div class="dGap">
+        <span class="amber">${SVC_NAME[g.svc]||g.svc}：サマリーと${g.diffN>0?`${g.diffN}件`:""}${g.diffN>0&&Math.abs(g.diffFee)>=1?"・":""}${Math.abs(g.diffFee)>=1?yen(g.diffFee)+"分":""}ズレています</span>
+        <button class="btn ghost sm" data-fillgap="${k}|${g.svc}" style="margin-top:6px">未分類として埋める</button>
+      </div>`).join("")}
     </div>`;
   }).join("") + `<div class="label" style="margin-top:10px">サービス名をタップすると、その日の配達が出ます（直近14日ぶん）</div>`;
 
@@ -3511,6 +3534,38 @@ function renderDaily(){
     openList(`${dk.slice(5).replace("-","/")}（${"日月火水木金土"[d.getDay()]}） ／ ${SVC_NAME[sv]||sv}`,
       entries.filter(e=> dayKey(e.completedAt)===dk && e.service===sv));
   });
+  el.querySelectorAll("[data-fillgap]").forEach(b=> b.onclick = ()=>{
+    const [dk, sv] = b.dataset.fillgap.split("|");
+    fillSummaryGap(dk, sv);
+  });
+}
+
+/* サマリーと自分の記録の差を、まとめて「未分類」の記録として埋める。
+   スクショし損ねた案件が何十件あっても、1回で穴埋めできるようにする。 */
+function fillSummaryGap(dk, svc){
+  const s = summaries.find(x=> x.date===dk && x.service===svc);
+  if(!s) return;
+  const mine = live().filter(e=> dayKey(e.completedAt)===dk && e.service===svc);
+  const myN = mine.length, myFee = mine.reduce((a,e)=>a+n(e.feeYen),0);
+  const gapN = Math.max(0, n(s.count) - myN);
+  const gapFee = n(s.totalYen) - myFee;
+  if(gapN<=0 && Math.abs(gapFee)<1){ toast("ズレはありません"); return; }
+
+  const label = gapN>0 ? `未分類の配達（${gapN}件）` : "未分類の差額";
+  if(!confirm(`${SVC_NAME[svc]||svc} ${dk}\n${label}として ${yen(gapFee)} を1件にまとめて記録します。よろしいですか？\n\n後で店名を分かる範囲で分けられます。`)) return;
+
+  entries.push({
+    id:"g"+Date.now()+Math.random().toString(36).slice(2,6),
+    service:svc, storeName:"（未分類）", dropArea:"", dropBuilding:"",
+    feeYen:gapFee, distanceKm:0, returnDistanceKm:0,
+    durationMinutes:0, returnMinutes:0,
+    pickupWaitSeconds:null, handoffSeconds:null,
+    completedAt:new Date(dk+"T23:55:00").toISOString(),
+    unclassified:true, unclassifiedCount:gapN||1
+  });
+  saveEntries(); sndSave(); vibe(50);
+  toast(`${label}として ${yen(gapFee)} を記録しました`);
+  renderRec();
 }
 
 // クエスト追加
@@ -3551,6 +3606,63 @@ $("eAdd").onclick = ()=>{
 /* =========================================================
    履歴
    ========================================================= */
+/* 未分類の記録を開いて、思い出した範囲で店名を分ける。
+   全部は無理でも、覚えている分だけ抜き出せば、残りは未分類のまま残る。 */
+function openUnclassified(id){
+  const e = entries.find(x=>x.id===id);
+  if(!e) return;
+  $("detailBody").innerHTML = `
+  <div class="card">
+    <div style="font-size:19px;font-weight:800">未分類（${e.unclassifiedCount||1}件ぶん）</div>
+    <div class="label" style="margin-top:4px">${SVC_NAME[e.service]||""} ・ サマリーとの差額をまとめた記録です</div>
+    <div class="big green num" style="margin-top:10px">${yen(e.feeYen)}</div>
+  </div>
+  <div class="card">
+    <h2>思い出した分だけ、店名を付けて抜き出す</h2>
+    <div class="label" style="margin-bottom:10px">残りはそのまま未分類として残ります。無理に全部を分ける必要はありません。</div>
+    <div class="row">
+      <label class="f" style="margin:0"><span>店舗名</span><input id="ucStore" placeholder="店舗名"></label>
+      <label class="f" style="margin:0"><span>報酬（円）</span><input id="ucFee" type="number" inputmode="numeric" placeholder="700"></label>
+    </div>
+    <button class="btn primary sm" id="ucSplit" style="margin-top:8px">この分を抜き出す</button>
+  </div>
+  <button class="btn danger" id="ucDel">この未分類ぶんを丸ごと削除する</button>`;
+
+  $("ucSplit").onclick = ()=>{
+    const nm = $("ucStore").value.trim(), fee = n($("ucFee").value);
+    if(!nm || fee<=0){ toast("店舗名と報酬を入れてください"); return; }
+    if(fee > e.feeYen){ toast("未分類の残額より大きい金額は抜き出せません"); return; }
+    entries.push({
+      id:"e"+Date.now()+Math.random().toString(36).slice(2,6),
+      service:e.service, storeName:nm, dropArea:"", dropBuilding:"",
+      feeYen:fee, distanceKm:0, returnDistanceKm:0,
+      durationMinutes:0, returnMinutes:0,
+      pickupWaitSeconds:null, handoffSeconds:null,
+      completedAt:e.completedAt
+    });
+    e.feeYen -= fee;
+    e.unclassifiedCount = Math.max(0, (e.unclassifiedCount||1) - 1);
+    if(e.feeYen <= 0 || e.unclassifiedCount <= 0){
+      entries = entries.filter(x=>x.id!==e.id);
+      saveEntries(); sndSave(); vibe(50);
+      toast(`「${nm}」として記録しました。未分類は残っていません`);
+      $("detail").classList.remove("on"); renderRec();
+    }else{
+      saveEntries(); sndSave(); vibe(50);
+      toast(`「${nm}」として ${yen(fee)} を抜き出しました。残り ${yen(e.feeYen)}`);
+      openUnclassified(e.id);
+    }
+  };
+  $("ucDel").onclick = ()=>{
+    if(!confirm("この未分類ぶんを削除しますか？")) return;
+    entries = entries.filter(x=>x.id!==e.id);
+    saveEntries(); sndBad();
+    toast("削除しました");
+    $("detail").classList.remove("on"); renderRec();
+  };
+  $("detail").classList.add("on");
+}
+
 /* 配達1件の詳細。
    どこで時間を使ったか、点数がどう付いたかを分解して見せる。 */
 function openDetail(id){
