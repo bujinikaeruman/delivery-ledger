@@ -3050,6 +3050,11 @@ function paintQuick(){
   const label = qk.cur ? ({M:"　店へ移動中", P:"　受取待ち", D:"　受渡中"})[qk.cur.type] : "";
   $("qStep").textContent = `ピック ${p} ／ ドロップ ${d}` + label;
 
+  // 荷物を複数持っているときは、ボタンに残数を出して、どちらでも押せることを伝える
+  const carrying = p - d;
+  $("qDrop").textContent = carrying > 1 ? `🏠 配達先に到着（持ち物${carrying}件）` : "🏠 配達先に到着";
+  $("qPick").textContent = "🏪 店に到着";
+
   const isStop = qk.cur && (qk.cur.type==="P" || qk.cur.type==="D");
   $("qAccept").style.display = (!qk.cur && !qBusy()) ? "block" : "none";
   $("qPick").style.display = isStop ? "none" : "block";
@@ -3062,8 +3067,17 @@ function paintQuick(){
     $("qHint").textContent = qk.cur.type==="P" ? "商品を受け取ったら押す" : "渡し終わったら押す";
     $("qElapsed").textContent = mmss((Date.now()-qk.cur.start)/1000);
   }else{
-    $("qHint").textContent = qk.cur ? "店に着いたら押す"
-                          : (qBusy() ? "次の店か、配達先に着いたら押す" : "案件を受けたら押す（押さずに店に到着でもOK）");
+    if(qk.cur){
+      $("qHint").textContent = "店に着いたら押す";
+    }else if(qBusy()){
+      // 受け取り済みで、まだ渡していない件数を伝える。相乗せの順番を自由に選べることが伝わるように。
+      const waiting = p - d;                       // 受け取ったがまだ渡していない件数
+      $("qHint").textContent = waiting > 0
+        ? `持ち物${waiting}件。次の店に寄るか、どちらかの配達先へ`
+        : "次の店に着いたら押す";
+    }else{
+      $("qHint").textContent = "案件を受けたら押す（押さずに店に到着でもOK）";
+    }
     const from = qk.cur ? qk.cur.start : (qk.legs.length ? qk.legs[0].start : null);
     $("qElapsed").textContent = from ? mmss((Date.now()-from)/1000) : "0:00";
   }
