@@ -2333,7 +2333,8 @@ function calcScan(){
   const dc = Math.max(1, n($("sDropCount").value)||1);
   $("sigW").textContent = `${Math.round(hr).toLocaleString()}円/時 ・ ${Math.round(pk)}円/km ・ 拘束${Math.round(min)}分 ・ ${r1(km)}km`
     + (dc>1 ? ` ・ ${dc}件で1件${yen(fee/dc)}` : "")
-    + (bn.sum>0 ? `（実効${Math.round(feeEff).toLocaleString()}円）` : "");
+    + (bn.sum>0 ? `（実効${Math.round(feeEff).toLocaleString()}円）` : "")
+    + (toStore<=0 && n($("sDist").value)>0 ? " ・ 店まで未入力（判定は甘め）" : "");
 
   setGauge("gHr",hr,cfg.hrGo,"円/時"); setGauge("gKm",pk,cfg.kmGo,"円/km");
   renderStoreInsight();
@@ -2845,6 +2846,32 @@ function renderBGeoList(){
     if(!confirm("この建物の入口を忘れますか？")) return;
     delete bldGeo[b.dataset.bgeo]; saveBGeo(); renderBGeoList(); toast("削除しました");
   });
+}
+
+/* スクショの距離は「店→お届け先」だけ（出前館・Rocket Nowなど）。
+   店までの距離を足さないと判定が甘めに出るので、
+   位置を覚えている店は現在地から自動で見積もり、
+   覚えていない店はボタンでだいたいの距離を選ばせる（打たせない）。 */
+function toStorePicker(){
+  const el = $("svcHint");
+  const name = $("sStore").value.trim();
+  const g = storeGeo[canonStore(name)];
+  el.innerHTML = `<div class="note warn">店までの距離が入っていません。このままだと判定は甘めに出ます。<br>店までだいたい何kmか、押してください。</div>
+    <div style="margin:8px 0">${[[0.5,"0.5km"],[1,"1km"],[2,"2km"],[3.5,"3km以上"]].map(([v,l])=>`<button class="tg" data-tostore="${v}">${l}</button>`).join("")}</div>
+    ${g?`<button class="btn ghost sm" id="estBtn2" style="margin-bottom:10px">📍 現在地から店までを見積もる</button>`:""}`;
+  el.querySelectorAll("[data-tostore]").forEach(b=> b.onclick = ()=>{
+    $("sToStore").value = b.dataset.tostore;
+    el.innerHTML = `<div class="note info">店まで <b>${b.textContent}</b> として判定しています。正確な距離が分かれば上の欄で直せます。</div>`;
+    calcScan(); saveState();
+  });
+  const eb = $("estBtn2");
+  if(eb) eb.onclick = ()=> estimateToStore();
+}
+function autoToStore(){
+  const name = $("sStore").value.trim();
+  if(!name) return;
+  if(storeGeo[canonStore(name)] && cfg.useGps){ estimateToStore(); return; }
+  toStorePicker();
 }
 
 async function estimateToStore(){
@@ -4723,10 +4750,12 @@ function renderShot(r){
       $("sBldName").value = cleanBuilding(o.dropBuilding||"");
       $("sFee").value = n(o.fee)||"";
       $("sDist").value = n(o.km)||"";
+      $("sToStore").value = "";   // 前の案件の「店まで」を残さない
       $("sDropCount").value = n(o.dropCount)>1 ? n(o.dropCount) : "";
       fillScanGaps(o.store||"", n(o.km));
       if(n(o.minutes)>0) $("sDur").value = n(o.minutes);
       calcScan(); saveState();
+      autoToStore();
     };
 
     box.innerHTML = shotHead(r) +
@@ -4743,7 +4772,7 @@ function renderShot(r){
           </div>
           <div class="signal ${j.c}" style="margin-top:10px;padding:12px">
             <div class="verdict" style="font-size:20px">${j.t}</div>
-            <div class="why">${Math.round(c.hourly).toLocaleString()}円/時 ・ 拘束${Math.round(c.min)}分${n(o.dropCount)>1?` ・ ${n(o.dropCount)}件`:""}</div>
+            <div class="why">${Math.round(c.hourly).toLocaleString()}円/時 ・ 拘束${Math.round(c.min)}分${n(o.dropCount)>1?` ・ ${n(o.dropCount)}件`:""}<br><span class="label">※店までの距離は含んでいません</span></div>
           </div>
           ${o.dropArea?areaInsightHtml(o.dropArea)+areaFlowHtml(o.dropArea):""}
           ${o.dropBuilding?buildInsightHtml(o.dropBuilding):""}
