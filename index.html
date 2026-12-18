@@ -870,12 +870,14 @@ body.day .dayRow{border-bottom-color:rgba(0,0,0,.1)}
   </div>
 
   <div class="card">
-    <h2>店の位置を覚える（位置情報）</h2>
+    <h2>店と建物の入口を覚える（位置情報）</h2>
     <button class="btn ghost sm" id="tglGps" style="margin-bottom:8px">位置情報：オフ</button>
     <label class="f"><span>道のりの補正倍率（直線距離→実走行）</span><input id="cfgDetour" type="number" inputmode="decimal" step="0.05"></label>
     <button class="btn primary sm" id="detSave">補正を保存</button>
     <div class="label" id="geoCount" style="margin-top:10px"></div>
     <div id="geoList" style="margin-top:8px"></div>
+    <div class="label" id="bgeoCount" style="margin-top:12px"></div>
+    <div id="bgeoList" style="margin-top:8px"></div>
   </div>
 
   <div class="card">
@@ -888,7 +890,7 @@ body.day .dayRow{border-bottom-color:rgba(0,0,0,.1)}
     </div>
     <div class="label" id="noteCount" style="margin-bottom:8px"></div>
     <div id="noteList"></div>
-    <div class="note info">オンにすると、ワンタップ記録で「店に到着」を押したときにその店の位置を覚えます。次に同じ店の案件が来たとき、<b>現在地からその店までの距離</b>を自動で見積もります。出前館のように「店までの距離」が案件画面に出ないときに効きます。<br><br>覚えるのは<b>店の位置だけ</b>で、この端末の中にしか保存しません。自分の移動履歴は残しません。</div>
+    <div class="note info">オンにすると、ワンタップ記録で「店に到着」を押したときにその店の位置を覚えます。次に同じ店の案件が来たとき、<b>現在地からその店までの距離</b>を自動で見積もります。出前館のように「店までの距離」が案件画面に出ないときに効きます。<br><br>覚えるのは<b>店の位置と、建物名に紐付けた入口の位置だけ</b>で、この端末の中にしか保存しません。部屋番号・お客さんの名前・住所の番地は覚えません。自分の移動履歴も残しません。</div>
   </div>
 
   <div class="card">
@@ -1221,6 +1223,7 @@ const K_SUM   = "delivery-ledger.summaries.v1"; // 公式アプリの日次サ�
 const K_LOSS  = "delivery-ledger.losses.v1";    // キャンセル等で捨てた時間
 const K_OFFER = "delivery-ledger.offers.v1";    // 受けた／見送り案件の記録
 const K_GEO   = "delivery-ledger.storegeo.v1";  // 店の位置（店に到着したときに覚える）
+const K_BGEO  = "delivery-ledger.bldgeo.v1";    // 建物の入口（配達先に到着したときに覚える。建物名と入口だけ）
 const K_USAGE = "delivery-ledger.usage.v1";     // 今日のAI利用回数
 const K_NOTE  = "delivery-ledger.storenote.v1"; // 店舗メモ（文章とタグ。画像はIndexedDB）
 
@@ -1240,6 +1243,7 @@ const CFG_DEF = {
 
 let entries = [], quests = [], expenses = [], aiNotes = [], summaries = [], losses = [], offers = [], cfg = {...CFG_DEF};
 let storeGeo = {};   // 店名 → {lat,lng,n}
+let bldGeo = {};     // 建物名 → {lat,lng,n,name,tags}（入口の位置と入口メモのタグ）
 let storeNote = {};  // 店名 → {tags:[], text:"", photos:[id], at}
 
 /* ---------- 保存・読み込み ---------- */
@@ -1253,6 +1257,7 @@ function load(){
   losses = readArr(K_LOSS);
   offers = readArr(K_OFFER);
   try{ storeGeo = JSON.parse(localStorage.getItem(K_GEO)||"{}") || {}; }catch(e){ storeGeo = {}; }
+  try{ bldGeo = JSON.parse(localStorage.getItem(K_BGEO)||"{}") || {}; }catch(e){ bldGeo = {}; }
   try{ storeNote = JSON.parse(localStorage.getItem(K_NOTE)||"{}") || {}; }catch(e){ storeNote = {}; }
   rebuildAlias();
   try{ cfg = {...CFG_DEF, ...(JSON.parse(localStorage.getItem(K_CFG)||"{}"))}; }catch(e){ cfg = {...CFG_DEF}; }
@@ -1268,6 +1273,7 @@ const saveSum     = ()=> localStorage.setItem(K_SUM,   JSON.stringify(summaries)
 const saveLoss    = ()=> localStorage.setItem(K_LOSS,  JSON.stringify(losses));
 const saveOffer   = ()=> localStorage.setItem(K_OFFER, JSON.stringify(offers.slice(-3000)));
 const saveGeo     = ()=> localStorage.setItem(K_GEO,   JSON.stringify(storeGeo));
+const saveBGeo    = ()=> localStorage.setItem(K_BGEO,  JSON.stringify(bldGeo));
 const saveNote    = ()=>{ localStorage.setItem(K_NOTE, JSON.stringify(storeNote)); rebuildAlias(); };
 
 /* ---------- 小道具 ---------- */
@@ -1948,6 +1954,10 @@ function voiceCommands(){
     }},
     {group:"質問", label:"入口の場所を聞く", say:"入り口はどこ？",
      test:/入り?口|入口はどこ|入場/, run:()=>{
+      const bld = qk.plan ? qk.plan.dropBuilding : "";
+      const bg = bld ? bldGeo[normBuild(bld)] : null;
+      if(bg && bg.tags && bg.tags.length) return `${cleanBuilding(bld)}の入口は、${bg.tags.join("、")}です`;
+      if(bg && isFinite(bg.lat)) return `${cleanBuilding(bld)}の入口は覚えています。ナビで案内できます`;
       const nm = $("qkStore").value.trim() || (qk.plan && qk.plan.storeName) || "";
       const nt = nm ? getNote(nm) : null;
       if(nt && nt.text) return nt.text;
@@ -2399,15 +2409,21 @@ function buildStats(name){
 function buildInsightHtml(name){
   const need = cfg.minSamples;
   const bt = buildStats(name);
-  if(!bt) return `<div class="note info" style="margin-top:10px">この建物は初めてです。</div>`;
-  if(bt.count < need) return `<div class="note info" style="margin-top:10px">この建物は<b>${bt.count}件</b>だけ。あと<b>${need-bt.count}件</b>で傾向が出ます。</div>`;
+  const bg = bldGeo[normBuild(name)];
+  const entHtml = (bg && isFinite(bg.lat))
+    ? `<div class="note good" style="margin-top:10px">この建物の<b>入口を覚えています</b>${bg.tags&&bg.tags.length?`（${bg.tags.map(esc).join(" / ")}）`:""}。ナビは入口へ案内します。</div>`
+    : (bg && bg.tags && bg.tags.length)
+      ? `<div class="note info" style="margin-top:10px">入口メモ：${bg.tags.map(esc).join(" / ")}</div>`
+      : "";
+  if(!bt) return `<div class="note info" style="margin-top:10px">この建物は初めてです。</div>` + entHtml;
+  if(bt.count < need) return `<div class="note info" style="margin-top:10px">この建物は<b>${bt.count}件</b>だけ。あと<b>${need-bt.count}件</b>で傾向が出ます。</div>` + entHtml;
   const slow = bt.handoffN>=need && bt.handoff>=5;
   const bits = [`過去<b>${bt.count}件</b>`, `平均<b>${Math.round(bt.avgScore)}点</b>`];
   if(bt.handoffN>=need) bits.push(`受渡<b>${r1(bt.handoff)}分</b>（最長${r1(bt.worst)}分）`);
   return `<div class="note ${slow?"warn":"good"}" style="margin-top:10px">
     この建物：${bits.join(" ／ ")}
     ${slow?"<br>受渡に時間がかかる建物です。店待ち想定に数分足しておくと判定がぶれません。":""}
-    ${bt.notes.length?`<br><span class="label">メモ：${esc(bt.notes.join(" / "))}</span>`:""}</div>`;
+    ${bt.notes.length?`<br><span class="label">メモ：${esc(bt.notes.join(" / "))}</span>`:""}</div>` + entHtml;
 }
 
 function renderStoreInsight(){
@@ -2416,17 +2432,22 @@ function renderStoreInsight(){
   const bld = $("sBldName").value.trim();
   const areaHtml = (area ? areaInsightHtml(area) + areaFlowHtml(area) : "") + (bld ? buildInsightHtml(bld) : "");
   const noteHtml = name ? (noteChipsHtml(name) + sharedNoteHtml(name)) : "";
-  const noteBtn = name
+  const bg0 = bld ? bldGeo[normBuild(bld)] : null;
+  const noteBtn = (name
     ? `<button class="btn ghost sm" id="siNote" style="margin-top:10px">📝 この店のメモを見る・書く</button>` +
       `<button class="btn ghost sm" id="siNav" style="margin-top:8px">🧭 この店までナビ${storeGeo[canonStore(name)]?"":"（店名で検索）"}</button>` +
       `<button class="btn ghost sm" id="siHere" style="margin-top:8px">📍 ここが店（店の前で押すと位置を覚え直します）</button>`
-    : "";
-  if(!name){ el.innerHTML = (areaHtml || `<div class="empty">店舗名・エリア・建物名のどれかを入れると過去の実績を照合します</div>`); return; }
+    : "") + (bld
+    ? `<button class="btn ghost sm" id="siBNav" style="margin-top:8px">🧭 ${bg0&&isFinite(bg0.lat)?"この建物の入口までナビ":"この建物を検索（候補から選ぶ）"}</button>` +
+      `<button class="btn ghost sm" id="siBHere" style="margin-top:8px">📍 入口はここ（入口の前で押すと覚えます）</button>` +
+      `<div style="margin-top:8px">${BLD_TAGS.map(t=>`<button class="tg ${bg0&&bg0.tags&&bg0.tags.includes(t)?"on":""}" data-btag="${esc(t)}">${esc(t)}</button>`).join("")}</div>`
+    : "");
+  if(!name){ el.innerHTML = (areaHtml || `<div class="empty">店舗名・エリア・建物名のどれかを入れると過去の実績を照合します</div>`) + noteBtn; bindNoteBtn(name, bld); return; }
   const st = storeStats(name);
-  if(!st){ el.innerHTML = `<div class="note info">この店舗の記録はまだありません。あと${need}件たまると平均が出ます。</div>` + noteHtml + areaHtml + noteBtn; bindNoteBtn(name); return; }
+  if(!st){ el.innerHTML = `<div class="note info">この店舗の記録はまだありません。あと${need}件たまると平均が出ます。</div>` + noteHtml + areaHtml + noteBtn; bindNoteBtn(name, bld); return; }
   if(st.count < need){
     el.innerHTML = `<div class="note info">記録は<b>${st.count}件</b>だけです。判定に使うにはあと<b>${need-st.count}件</b>。件数が足りないので平均や警告は出しません。</div>` + noteHtml + areaHtml + noteBtn;
-    bindNoteBtn(name); return;
+    bindNoteBtn(name, bld); return;
   }
   let html = `<div class="grid3">
     <div class="stat"><div class="v num">${Math.round(st.avgScore)}</div><div class="u">平均スコア</div></div>
@@ -2449,9 +2470,9 @@ function renderStoreInsight(){
     html += `<div class="note ${wg.avg>0?"warn":"good"}">この店の見込み：過去${wg.n}件で平均<b>${wg.avg>0?"+":""}${r1(wg.avg)}分</b>ズレています。${wg.avg>0?`店待ち想定を${Math.ceil(wg.avg)}分ほど足すと実態に合います。`:"想定を厳しく見積もりすぎです。"}</div>`;
   }
   el.innerHTML = html + noteHtml + areaHtml + noteBtn;
-  bindNoteBtn(name);
+  bindNoteBtn(name, bld);
 }
-function bindNoteBtn(name){
+function bindNoteBtn(name, bld){
   const b = $("siNote");
   if(b) b.onclick = ()=> openNote(name);
   const v = $("siNav");
@@ -2465,6 +2486,28 @@ function bindNoteBtn(name){
     toast(ok ? `「${name}」の位置を覚え直しました` : "位置が取れませんでした。店の前でもう一度押してください");
     if(ok) renderStoreInsight();
   };
+  const bv = $("siBNav");
+  if(bv) bv.onclick = ()=> openNav(navTargetForBuilding(bld, $("sArea").value.trim()));
+  const bh = $("siBHere");
+  if(bh) bh.onclick = async ()=>{
+    bh.disabled = true; bh.textContent = "📍 位置を確認中…";
+    const ok = await rememberBuilding(bld, true);
+    bh.disabled = false;
+    bh.textContent = "📍 入口はここ（入口の前で押すと覚えます）";
+    toast(ok ? `「${cleanBuilding(bld)}」の入口を覚えました` : "位置が取れませんでした。入口の前でもう一度押してください");
+    if(ok) renderStoreInsight();
+  };
+  document.querySelectorAll("[data-btag]").forEach(btn=>{
+    btn.onclick = ()=>{
+      const key = normBuild(bld); if(!key) return;
+      const g = bldGeo[key] || {name:cleanBuilding(bld), tags:[]};
+      g.tags = g.tags || [];
+      const t = btn.dataset.btag;
+      g.tags = g.tags.includes(t) ? g.tags.filter(x=>x!==t) : [...g.tags, t];
+      bldGeo[key] = g; saveBGeo();
+      btn.classList.toggle("on");
+    };
+  });
 }
 
 /* 判定した案件をそのまま計測へ渡す。
@@ -2706,6 +2749,40 @@ function navTargetForStore(name, area){
   return q ? {q, search:true} : null;
 }
 function navBtnHtml(id, label){ return `<button class="btn ghost sm" id="${id}" style="margin-top:8px">🧭 ${label}</button>`; }
+
+/* 建物の入口を覚える。タワマンや大きな団地は住所のピンと入口が離れていて、
+   Googleマップが反対側に案内することがあるため、建物名に紐付けて入口を覚える。
+   覚えるのは建物名と入口の位置・入口メモのタグだけ。
+   部屋番号・お客さんの名前・住所の番地は覚えない。端末の中だけに保存する。 */
+const BLD_TAGS = ["入口が裏","駐輪場側","警備室で受付","オートロック","宅配ボックス","バイク置き場あり"];
+async function rememberBuilding(name, force){
+  if(!cfg.useGps && !force) return false;
+  const key = normBuild(name);
+  if(!key) return false;
+  try{
+    const p = await getPosBest(5000);
+    if(p.acc > 75) return false;               // 精度が粗いときは覚えない
+    const g = bldGeo[key] || {};
+    if(force || !isFinite(g.lat)){
+      bldGeo[key] = {...g, lat:p.lat, lng:p.lng, n:1, name:cleanBuilding(name), tags:g.tags||[]};
+    }else{
+      // 覚えている入口から大きく離れた測定は混ぜない（同名の別棟・別建物の可能性）
+      if(distKm(p, g) > 0.3) return false;
+      const n2 = (g.n||1) + 1;
+      bldGeo[key] = {...g, lat:(g.lat*g.n + p.lat)/n2, lng:(g.lng*g.n + p.lng)/n2, n:n2, name:cleanBuilding(name)};
+    }
+    saveBGeo();
+    return true;
+  }catch(e){ return false; }
+}
+/* 建物名からナビ先を決める。入口を覚えていればそこへ、
+   無ければ建物名＋エリアの候補一覧を出して本人に選ばせる */
+function navTargetForBuilding(name, area){
+  const g = bldGeo[normBuild(name)];
+  if(g && isFinite(g.lat) && isFinite(g.lng)) return g;
+  const q = [cleanBuilding(name), area].filter(Boolean).join(" ");
+  return q ? {q, search:true} : null;
+}
 // 覚えている店の一覧（設定画面）
 // 設定に出す店舗メモの一覧
 async function renderNoteList(){
@@ -2747,6 +2824,26 @@ function renderGeoList(){
   el.querySelectorAll("[data-geo]").forEach(b=> b.onclick = ()=>{
     if(!confirm("この店の位置を忘れますか？")) return;
     delete storeGeo[b.dataset.geo]; saveGeo(); renderGeoList(); renderSettings(); toast("削除しました");
+  });
+  renderBGeoList();
+}
+function renderBGeoList(){
+  const el = $("bgeoList"); if(!el) return;
+  const list = Object.keys(bldGeo).map(k=>({key:k, ...bldGeo[k]}))
+    .sort((a,b)=> (b.n||0)-(a.n||0));
+  const cnt = $("bgeoCount");
+  if(cnt) cnt.textContent = list.length ? `入口を覚えている建物 ${list.length}軒` : "";
+  if(!list.length){ el.innerHTML = ""; return; }
+  el.innerHTML = list.map(g=>`<div class="item">
+      <div class="m"><div class="nm">${esc(g.name||g.key)}</div>
+      <div class="sm">${isFinite(g.lat)?`入口を覚えています${g.n?`（${g.n}回ぶん）`:""}`:"入口メモのみ"}${g.tags&&g.tags.length?` ・ ${g.tags.map(esc).join(" / ")}`:""}</div></div>
+      ${isFinite(g.lat)?`<button class="btn ghost sm" data-bnav="${g.key}" style="width:auto;padding:9px 13px">🧭 入口へ</button>`:""}
+      <button class="del" data-bgeo="${g.key}" aria-label="削除">✕</button>
+    </div>`).join("");
+  el.querySelectorAll("[data-bnav]").forEach(b=> b.onclick = ()=> openNav(bldGeo[b.dataset.bnav]));
+  el.querySelectorAll("[data-bgeo]").forEach(b=> b.onclick = ()=>{
+    if(!confirm("この建物の入口を忘れますか？")) return;
+    delete bldGeo[b.dataset.bgeo]; saveBGeo(); renderBGeoList(); toast("削除しました");
   });
 }
 
@@ -3203,6 +3300,19 @@ function qStart(type){
         $("qNote").classList.add("on");
         $("qNote").onclick = ()=> openNote(nm);
       }else $("qNote").classList.remove("on");
+    }
+  }
+  // 配達先に着いたら、その建物の入口を覚える（建物名が分かっているときだけ）
+  if(type === "D"){
+    const bld = qk.plan ? qk.plan.dropBuilding : "";
+    if(bld){
+      rememberBuilding(bld);
+      const g = bldGeo[normBuild(bld)];
+      if(g && g.tags && g.tags.length){
+        $("qNote").innerHTML = `<b>${esc(cleanBuilding(bld))}の入口</b>　${g.tags.map(k=>esc(k)).join(" / ")}`;
+        $("qNote").classList.add("on");
+        $("qNote").onclick = null;
+      }
     }
   }
   sndStart(); vibe(25); paintQuick(); saveState();
@@ -3790,7 +3900,7 @@ function openDetail(id){
   <button class="btn danger" id="dtDel">この記録を削除する</button>`;
 
   if($("dtNavStore")) $("dtNavStore").onclick = ()=> openNav(navTargetForStore(e.storeName, e.dropArea));
-  if($("dtNavDrop"))  $("dtNavDrop").onclick  = ()=> openNav({q:[e.dropBuilding, e.dropArea].filter(Boolean).join(" ")});
+  if($("dtNavDrop"))  $("dtNavDrop").onclick  = ()=> openNav(navTargetForBuilding(e.dropBuilding, e.dropArea));
   $("dtEdit").onclick = ()=>{
     $("detail").classList.remove("on");
     loadEntryToForm(e); show("add");
@@ -6419,10 +6529,10 @@ $("impFile").onchange = ev=>{
 $("wipe").onclick = ()=>{
   if(!confirm("配達・クエスト・支出をすべて削除します。元に戻せません。")) return;
   if(!confirm("本当に削除しますか？")) return;
-  entries=[]; quests=[]; expenses=[]; summaries=[]; losses=[]; offers=[]; storeGeo={};
+  entries=[]; quests=[]; expenses=[]; summaries=[]; losses=[]; offers=[]; storeGeo={}; bldGeo={};
   qk = {legs:[], cur:null, saved:0};
   localStorage.removeItem(K_STATE);
-  saveEntries(); saveQuests(); saveExp(); saveSum(); saveLoss(); saveOffer(); saveGeo(); renderSettings(); toast("削除しました");
+  saveEntries(); saveQuests(); saveExp(); saveSum(); saveLoss(); saveOffer(); saveGeo(); saveBGeo(); renderSettings(); toast("削除しました");
 };
 
 /* =========================================================
