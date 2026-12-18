@@ -2418,7 +2418,8 @@ function renderStoreInsight(){
   const noteHtml = name ? (noteChipsHtml(name) + sharedNoteHtml(name)) : "";
   const noteBtn = name
     ? `<button class="btn ghost sm" id="siNote" style="margin-top:10px">📝 この店のメモを見る・書く</button>` +
-      `<button class="btn ghost sm" id="siNav" style="margin-top:8px">🧭 この店までナビ${storeGeo[normStore(name)]?"":"（店名で検索）"}</button>`
+      `<button class="btn ghost sm" id="siNav" style="margin-top:8px">🧭 この店までナビ${storeGeo[canonStore(name)]?"":"（店名で検索）"}</button>` +
+      `<button class="btn ghost sm" id="siHere" style="margin-top:8px">📍 ここが店（店の前で押すと位置を覚え直します）</button>`
     : "";
   if(!name){ el.innerHTML = (areaHtml || `<div class="empty">店舗名・エリア・建物名のどれかを入れると過去の実績を照合します</div>`); return; }
   const st = storeStats(name);
@@ -2455,6 +2456,15 @@ function bindNoteBtn(name){
   if(b) b.onclick = ()=> openNote(name);
   const v = $("siNav");
   if(v) v.onclick = ()=> openNav(navTargetForStore(name, $("sArea").value.trim()));
+  const hb = $("siHere");
+  if(hb) hb.onclick = async ()=>{
+    hb.disabled = true; hb.textContent = "📍 位置を確認中…";
+    const ok = await rememberStore(name, true);
+    hb.disabled = false;
+    hb.textContent = "📍 ここが店（店の前で押すと位置を覚え直します）";
+    toast(ok ? `「${name}」の位置を覚え直しました` : "位置が取れませんでした。店の前でもう一度押してください");
+    if(ok) renderStoreInsight();
+  };
 }
 
 /* 判定した案件をそのまま計測へ渡す。
@@ -2570,8 +2580,32 @@ function getPos(timeout){
     navigator.geolocation.getCurrentPosition(
       p => res({lat:p.coords.latitude, lng:p.coords.longitude, acc:p.coords.accuracy}),
       e => rej(new Error(e.code===1 ? "位置情報が許可されていません" : "現在地を取得できませんでした")),
-      {enableHighAccuracy:true, timeout: timeout||8000, maximumAge:15000}
+      {enableHighAccuracy:true, timeout: timeout||8000, maximumAge:0}
     );
+  });
+}
+// 数秒だけ位置を見て、一番精度の良い測定を返す（店の位置を覚えるとき用）
+function getPosBest(waitMs){
+  return new Promise((res, rej)=>{
+    if(!navigator.geolocation) return rej(new Error("この端末では位置情報を使えません"));
+    let best = null, done = false;
+    const finish = ()=>{
+      if(done) return; done = true;
+      navigator.geolocation.clearWatch(id);
+      if(best) res(best);
+      else rej(new Error("現在地を取得できませんでした"));
+    };
+    const id = navigator.geolocation.watchPosition(
+      p=>{
+        const cur = {lat:p.coords.latitude, lng:p.coords.longitude, acc:p.coords.accuracy};
+        if(!best || cur.acc < best.acc) best = cur;
+        if(best.acc <= 25) finish();          // 十分正確なら待たない
+      },
+      e=>{ if(e.code===1 && !best){ done = true; navigator.geolocation.clearWatch(id);
+             rej(new Error("位置情報が許可されていません")); } },
+      {enableHighAccuracy:true, maximumAge:0}
+    );
+    setTimeout(finish, waitMs||5000);
   });
 }
 // 2点間の直線距離（km）
@@ -2582,22 +2616,29 @@ function distKm(a, b){
   return R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1-x));
 }
 // 店に着いたときに位置を覚える（何度も来る店は平均していく）
-async function rememberStore(name){
-  if(!cfg.useGps) return;
+async function rememberStore(name, force){
+  if(!cfg.useGps && !force) return false;
   const key = canonStore(name);
-  if(!key) return;
+  if(!key) return false;
   try{
-    const p = await getPos(6000);
-    if(p.acc > 200) return;                    // 精度が粗いときは覚えない
+    const p = await getPosBest(5000);
+    if(p.acc > 75) return false;               // 精度が粗いときは覚えない
     const g = storeGeo[key];
-    if(g){
+    if(force){
+      // 「📍 ここが店」で押したときは、今の位置で上書きする
+      storeGeo[key] = {lat:p.lat, lng:p.lng, n:1, name};
+    }else if(g){
+      // 覚えている位置から大きく離れた測定は混ぜない
+      // （同じ店名の別支店や、押すタイミングのズレでピンが中間地点へ寄るのを防ぐ）
+      if(distKm(p, g) > 0.3) return false;
       const n2 = g.n + 1;
       storeGeo[key] = {lat:(g.lat*g.n + p.lat)/n2, lng:(g.lng*g.n + p.lng)/n2, n:n2, name};
     }else{
       storeGeo[key] = {lat:p.lat, lng:p.lng, n:1, name};
     }
     saveGeo();
-  }catch(e){ /* 取れなくても記録は続ける */ }
+    return true;
+  }catch(e){ return false; /* 取れなくても記録は続ける */ }
 }
 // 判定画面で「現在地→店」を見積もる
 /* 配達後、次の案件が入るまでの空き時間をエリアごとに学習する。
@@ -2637,23 +2678,32 @@ function areaFlowHtml(name){
    位置を覚えている店は座標で、覚えていない店は店名や住所の文字列で開く。
    走ったことがない見送り案件でも、店名さえ読めていれば飛べる。 */
 function openNav(target){
-  let dest = "";
   if(target && isFinite(target.lat) && isFinite(target.lng)){
-    dest = `${target.lat},${target.lng}`;                 // 座標があればそちらが正確
-  }else{
-    const q = (typeof target === "string") ? target : (target && (target.q || target.name)) || "";
-    if(!q.trim()){ toast("行き先が分かりません"); return; }
-    dest = encodeURIComponent(q.trim());
+    // 座標があればそちらが正確。そのままナビを開く
+    window.open(`https://www.google.com/maps/dir/?api=1&destination=${target.lat},${target.lng}&travelmode=driving`,
+      "_blank", "noopener");
+    return;
   }
-  window.open(`https://www.google.com/maps/dir/?api=1&destination=${dest}&travelmode=driving`,
+  const q = (typeof target === "string") ? target : (target && (target.q || target.name)) || "";
+  if(!q.trim()){ toast("行き先が分かりません"); return; }
+  if(target && target.search){
+    // 店名検索のときは候補一覧を出す。Googleに1件決めさせると
+    // チェーン店で別支店へ黙って飛ぶことがあるため、本人に選ばせる
+    window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q.trim())}`,
+      "_blank", "noopener");
+    return;
+  }
+  window.open(`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(q.trim())}&travelmode=driving`,
     "_blank", "noopener");
 }
-/* 店名からナビ先を決める。覚えた位置があれば優先し、無ければ店名＋エリアで検索させる */
+/* 店名からナビ先を決める。覚えた位置があれば優先し、無ければ店名だけで検索させる。
+   以前は配達先エリアも検索語に入れていたが、チェーン店で配達先の近くの
+   別支店が選ばれてしまうため入れない（area は互換のため受け取るだけ） */
 function navTargetForStore(name, area){
   const g = storeGeo[canonStore(name)];
   if(g) return g;
-  const q = [name, area].filter(Boolean).join(" ");
-  return q ? {q} : null;
+  const q = (name||"").trim();
+  return q ? {q, search:true} : null;
 }
 function navBtnHtml(id, label){ return `<button class="btn ghost sm" id="${id}" style="margin-top:8px">🧭 ${label}</button>`; }
 // 覚えている店の一覧（設定画面）
@@ -2703,7 +2753,7 @@ function renderGeoList(){
 async function estimateToStore(){
   const name = $("sStore").value.trim();
   const el = $("svcHint");
-  const key = normStore(name);
+  const key = canonStore(name);
   if(!key){ el.innerHTML = `<div class="note warn">店舗名を入れてください</div>`; return; }
   const g = storeGeo[key];
   if(!g){
