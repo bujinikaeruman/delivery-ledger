@@ -1199,6 +1199,8 @@ body.day .dayRow{border-bottom-color:rgba(0,0,0,.1)}
     </ol>
     <p class="small">データはこの端末の中だけに保存されます。ログイン不要、送信もしません。ただし<b>ブラウザの履歴やサイトデータを消すと消えます</b>。ときどき設定からJSONで書き出しておいてください。</p>
     <p class="small">ブラウザのメニューから<b>「ホーム画面に追加」</b>しておくと、アプリのように起動できて圏外でも動きます。</p>
+    <p class="small"><b>店と建物の入口を覚える</b>：位置情報をオンにしておくと、「店に到着」「配達先に到着」を押した場所を勝手に覚えて、次からナビが正確になります。位置はこの端末の中だけに保存されます。</p>
+    <button class="btn ghost" id="guideGps" style="margin-bottom:8px">📍 位置情報をオンにする</button>
     <button class="btn primary" id="guideOk">はじめる</button>
   </div>
 </div>
@@ -6633,6 +6635,14 @@ $("qStart").value = toLocalInput(now0);
 $("qEnd").value = toLocalInput(new Date(now0.getTime()+7*24*3600*1000));
 // 初回だけ使い方を出す
 $("guideOk").onclick = ()=>{ cfg.seenGuide = true; saveCfg(); $("guide").classList.remove("on"); };
+if(cfg.useGps) $("guideGps").textContent = "📍 位置情報：オン（店と入口を覚えます）";
+$("guideGps").onclick = async ()=>{
+  if(cfg.useGps) return;
+  try{ await getPos(8000); }
+  catch(e){ toast(e.message); return; }      // 許可されなければオンにしない
+  cfg.useGps = true; saveCfg(); applyDisplay();
+  $("guideGps").textContent = "📍 位置情報：オン（店と入口を覚えます）";
+};
 if(!cfg.seenGuide) $("guide").classList.add("on");
 
 restoreState();
