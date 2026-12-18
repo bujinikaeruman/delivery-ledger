@@ -1418,6 +1418,14 @@ function idbDel(id){
     tx.onerror    = ()=> res(false);
   }));
 }
+function idbAll(){
+  return openIdb().then(db => new Promise(res=>{
+    const tx = db.transaction("photos","readonly");
+    const r = tx.objectStore("photos").getAll();
+    r.onsuccess = ()=> res(r.result || []);
+    r.onerror = ()=> res([]);
+  })).catch(()=>[]);
+}
 // 使用量のめやす
 function idbSize(){
   return openIdb().then(db => new Promise(res=>{
@@ -6514,10 +6522,12 @@ function download(name,text,type){
   const a = document.createElement("a"); a.href=u; a.download=name; a.click();
   setTimeout(()=>URL.revokeObjectURL(u),1500);
 }
-$("expJson").onclick = ()=>{
+$("expJson").onclick = async ()=>{
+  const photos = await idbAll();
   download("delivery-ledger-"+dayKey(new Date())+".json",
-    JSON.stringify({version:4, cfg:{...cfg, aiKey:""}, entries, quests, expenses, summaries, losses, offers}, null, 2), "application/json");
-  toast("書き出しました");
+    JSON.stringify({version:5, cfg:{...cfg, aiKey:""}, entries, quests, expenses, summaries, losses, offers,
+      storeGeo, bldGeo, storeNote, photos}, null, 2), "application/json");
+  toast("書き出しました（店の位置・入口・店舗メモ・写真も含みます）");
 };
 $("expCsv").onclick = ()=>{
   const head = "完了日時,サービス,店舗,配達先エリア,建物名,報酬,案件km,戻りkm,走行分,戻り分,店待ち秒,受渡秒,建物種別,スコア,メモ";
@@ -6535,7 +6545,7 @@ $("impBtn").onclick = ()=> $("impFile").click();
 $("impFile").onchange = ev=>{
   const f = ev.target.files[0]; if(!f) return;
   const r = new FileReader();
-  r.onload = ()=>{
+  r.onload = async ()=>{
     try{
       const d = JSON.parse(r.result);
       const merge = (cur,inc)=>{
@@ -6544,14 +6554,34 @@ $("impFile").onchange = ev=>{
         inc.forEach(x=>{ if(x && !ids.has(x.id)){ cur.push(x); c++; } });
         return c;
       };
+      // 店の位置・入口・店舗メモは、無いキーだけ足す（今ある分は上書きしない）
+      const mergeObj = (cur,inc)=>{
+        if(!inc || typeof inc!=="object") return 0;
+        let c = 0;
+        Object.keys(inc).forEach(k=>{ if(!(k in cur)){ cur[k]=inc[k]; c++; } });
+        return c;
+      };
       const a = merge(entries, Array.isArray(d)?d:d.entries);
       const b = merge(quests, d.quests);
       const c = merge(expenses, d.expenses);
       const su = merge(summaries, d.summaries);
       const lo = merge(losses, d.losses);
       const of = merge(offers, d.offers);
+      const ge = mergeObj(storeGeo, d.storeGeo);
+      const bg = mergeObj(bldGeo, d.bldGeo);
+      const nt = mergeObj(storeNote, d.storeNote);
+      let ph = 0;
+      if(Array.isArray(d.photos)){
+        for(const p of d.photos){ if(p && p.id && p.data){ try{ await idbPut(p); ph++; }catch(e){} } }
+      }
+      if(d.cfg && typeof d.cfg==="object"){
+        const keepKey = cfg.aiKey;
+        cfg = {...CFG_DEF, ...d.cfg, aiKey: keepKey};   // GeminiキーはJSONに入っていないので今の分を残す
+        saveCfg(); applyDisplay();
+      }
       saveEntries(); saveQuests(); saveExp(); saveSum(); saveLoss(); saveOffer();
-      toast(`配達${a}／クエスト${b}／支出${c}／サマリー${su}／ロス${lo}／案件${of} を追加`);
+      saveGeo(); saveBGeo(); saveNote();
+      toast(`配達${a}／クエスト${b}／支出${c}／サマリー${su}／ロス${lo}／案件${of}／店の位置${ge}／入口${bg}／店舗メモ${nt}／写真${ph} を追加`);
       renderSettings();
     }catch(e){ toast("読み込めませんでした"); }
     ev.target.value="";
