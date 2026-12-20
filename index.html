@@ -1639,7 +1639,7 @@ function applyDisplay(){
   document.body.classList.toggle("big", !!cfg.bigMode);
   $("btnDay").textContent = cfg.dayMode ? "☀" : "🌙";
   const m = document.querySelector('meta[name="theme-color"]');
-  if(m) m.setAttribute("content", cfg.dayMode ? "#FFFFFF" : "#000000");
+  if(m) m.setAttribute("content", cfg.dayMode ? "#FFF6E5" : "#000000");
   if($("tglDay")) $("tglDay").textContent = "昼モード：" + (cfg.dayMode?"オン":"オフ");
   if($("tglSnd")) $("tglSnd").textContent = "タップ音：" + (cfg.sound?"オン":"オフ");
   if($("tglGps")) $("tglGps").textContent = "位置情報：" + (cfg.useGps?"オン":"オフ");
