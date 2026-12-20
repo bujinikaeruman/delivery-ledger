@@ -1201,6 +1201,8 @@ body.day .dayRow{border-bottom-color:rgba(0,0,0,.1)}
     <p class="small">ブラウザのメニューから<b>「ホーム画面に追加」</b>しておくと、アプリのように起動できて圏外でも動きます。</p>
     <p class="small"><b>店と建物の入口を覚える</b>：位置情報をオンにしておくと、「店に到着」「配達先に到着」を押した場所を勝手に覚えて、次からナビが正確になります。位置はこの端末の中だけに保存されます。</p>
     <button class="btn ghost" id="guideGps" style="margin-bottom:8px">📍 位置情報をオンにする</button>
+    <p class="small"><b>📸 スクショ判定</b>：案件画面のスクショを読ませると、店名・報酬・距離を自動で入れて判定できます。使うには無料のAPIキーを1回だけ登録します（あとから設定でもOK）。読ませた画像はGoogleへ送信されます。キーなしでも他の機能は全部使えます。</p>
+    <button class="btn ghost" id="guideShot" style="margin-bottom:8px">📸 スクショ判定を使えるようにする</button>
     <button class="btn primary" id="guideOk">はじめる</button>
   </div>
 </div>
@@ -6642,6 +6644,11 @@ $("guideGps").onclick = async ()=>{
   catch(e){ toast(e.message); return; }      // 許可されなければオンにしない
   cfg.useGps = true; saveCfg(); applyDisplay();
   $("guideGps").textContent = "📍 位置情報：オン（店と入口を覚えます）";
+};
+if((cfg.aiKey||"").trim()) $("guideShot").textContent = "📸 スクショ判定：使えます";
+$("guideShot").onclick = ()=>{
+  cfg.seenGuide = true; saveCfg(); $("guide").classList.remove("on");
+  if(!(cfg.aiKey||"").trim()) openKeyGuide();
 };
 if(!cfg.seenGuide) $("guide").classList.add("on");
 
